@@ -1945,6 +1945,87 @@ window.MBTI = window.MBTI || {};
 
 </script>
 <script>
+/* 비공개 GoatCounter 방문·행동 추적 (쿠키 없음, 세션 없음, IP 저장 없음)
+
+   원칙
+   - 페이지 조회는 모두 한 경로 `/mbti-2027` 로 정규화한다. 주소의 경로·검색어·해시는 보내지 않는다.
+   - 버튼 행동은 아래 TITLES 에 적힌 고정 이름만 `event/<이름>` 으로 보낸다.
+     MBTI 유형 코드(INFP-T 등), 답변, 공유 링크의 `#r=...` 해시는 절대 payload 에 넣지 않는다.
+   - count.js 는 공개 사이트(https, 로컬 아님)에서만 붙인다. file:// 와 localhost 에서는
+     네트워크 요청이 0 이라 오프라인 동작과 검증이 그대로 유지된다. */
+(function () {
+  'use strict';
+
+  var ENDPOINT = 'https://craftshelf.goatcounter.com/count';
+  var TITLES = {
+    'mbti-start': 'Test started',
+    'mbti-complete': '60 questions completed',
+    'mbti-pair': 'Pair score run',
+    'mbti-buy-solo': '$7 buy clicked',
+    'mbti-buy-pair': '$9 buy clicked',
+    'mbti-unlock': 'PRO code unlocked'
+  };
+
+  var queue = [];
+  var timer = null;
+
+  /* count.js 가 읽는 설정. path/title 을 함수로 넘기면 방문마다 이 값으로 기록된다. */
+  window.goatcounter = {
+    path: function () { return '/mbti-2027'; },
+    title: function () { return 'MBTI 2027'; },
+    allow_local: false,
+    allow_frame: false
+  };
+
+  function api() {
+    return window.goatcounter && typeof window.goatcounter.count === 'function' ? window.goatcounter : null;
+  }
+
+  function flush() {
+    var gc = api();
+    if (!gc) return;
+    if (timer) { clearInterval(timer); timer = null; }
+    while (queue.length) {
+      var name = queue.shift();
+      var payload = { path: 'event/' + name, title: TITLES[name], event: true };
+      try { gc.count(payload); } catch (e) { queue.unshift(name); return; }
+    }
+  }
+
+  function track(name) {
+    if (!name || !Object.prototype.hasOwnProperty.call(TITLES, name)) return; /* 고정 이름만 허용 */
+    if (queue.length > 20) return;
+    queue.push(name);
+    flush();
+  }
+  window.mbtiTrack = track;
+
+  function publicSite() {
+    if (location.protocol !== 'https:' && location.protocol !== 'http:') return false;
+    return !/(^localhost$|^127\.|^10\.|^192\.168\.|^172\.(1[6-9]|2[0-9]|3[0-1])\.|^0\.0\.0\.0$)/.test(location.hostname);
+  }
+
+  function boot() {
+    if (!publicSite()) return;
+    var s = document.createElement('script');
+    s.async = true;
+    s.src = 'https://gc.zgo.at/count.js';
+    s.setAttribute('data-goatcounter', ENDPOINT);
+    s.onload = flush;
+    document.head.appendChild(s);
+    /* 스크립트가 늦게 와도 앞서 누른 버튼을 잃지 않도록 잠시 재시도한다. */
+    timer = setInterval(flush, 400);
+    setTimeout(function () { if (timer) { clearInterval(timer); timer = null; } }, 8000);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flush);
+  }
+
+  if (document.readyState === 'complete') boot();
+  else window.addEventListener('load', boot);
+})();
+
+</script>
+<script>
 /* 화면 조립과 동작 — 다크 네온 (design 1) */
 (function () {
   'use strict';
@@ -1964,6 +2045,9 @@ window.MBTI = window.MBTI || {};
     pair: 'https://kkotthreads.gumroad.com/l/mbti-2027-pair'
   };
 
+  /* 익명 행동 카운트 (src/track.js). 이름은 고정 목록만 넘긴다 — 유형 코드·답변은 넣지 않는다. */
+  function track(name) { if (window.mbtiTrack) window.mbtiTrack(name); }
+
   var state = {
     lang: 'en',
     answers: new Array(60).fill(0),
@@ -1977,6 +2061,7 @@ window.MBTI = window.MBTI || {};
     partnerInput: '',
     compatError: '',
     demo: false,
+    demoType: '',
     toastTimer: null,
     advanceTimer: null,
     milestone: null
@@ -2319,6 +2404,7 @@ window.MBTI = window.MBTI || {};
     store(LS.mine, E.encodeCode(result));
     store(LS.index, '60');
     try { history.replaceState(null, '', '#r=' + E.encodeCode(result)); } catch (e) {}
+    track('mbti-complete');
     render();
   }
 
@@ -2794,6 +2880,7 @@ window.MBTI = window.MBTI || {};
     }
     state.partner = partner;
     state.compat = E.compat(state.viewed, partner);
+    track('mbti-pair');
     render();
     var target = document.querySelector(inReport ? '.rep-compat' : '.compat') || document.querySelector('.compat, .rep-compat');
     if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3028,6 +3115,7 @@ window.MBTI = window.MBTI || {};
     if (PRO_CODES.indexOf(norm) >= 0) {
       state.pro = true;
       store(LS.pro, '1');
+      track('mbti-unlock');
       render();
       var target = document.getElementById('pro');
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3059,6 +3147,7 @@ window.MBTI = window.MBTI || {};
     if (done === 0) { state.index = 0; }
     state.view = 'quiz';
     render();
+    track('mbti-start');
   }
 
   function restartQuiz() {
@@ -3072,9 +3161,12 @@ window.MBTI = window.MBTI || {};
     try { history.replaceState(null, '', location.pathname); } catch (e) {}
     state.view = 'quiz';
     render();
+    track('mbti-start');
   }
 
   document.addEventListener('click', function (ev) {
+    var buy = ev.target.closest('[data-buy]');
+    if (buy) track(buy.getAttribute('data-buy') === 'pair' ? 'mbti-buy-pair' : 'mbti-buy-solo');
     var btn = ev.target.closest('[data-act]');
     if (!btn) return;
     var act = btn.getAttribute('data-act');
@@ -3163,8 +3255,7 @@ window.MBTI = window.MBTI || {};
 
   /* 데모 채우기 (?demo=1 에서만 보임) */
   function demoFill() {
-    var params = new URLSearchParams(location.search);
-    var wanted = (params.get('type') || '').toUpperCase();
+    var wanted = (state.demoType || '').toUpperCase();
     var answers = MBTI.questions.map(function (q) {
       var target = wanted && wanted.indexOf(q.p) >= 0 ? 4 : 2;
       return Math.max(1, Math.min(5, target + (Math.random() < 0.18 ? (Math.random() < 0.5 ? -1 : 1) : 0)));
@@ -3177,15 +3268,22 @@ window.MBTI = window.MBTI || {};
 
   /* ---------- 시작 ---------- */
   load();
-  if (state.demo) {
-    var qp = new URLSearchParams(location.search);
-    if (qp.get('type') && !state.viewed) {
-      var typed = E.decodeCode(qp.get('type'));
-      if (typed) {
-        state.viewed = typed; state.mine = typed; state.view = 'result';
-        store(LS.mine, E.encodeCode(typed));
-      }
+  var qp = new URLSearchParams(location.search);
+  state.demoType = (qp.get('type') || '').toUpperCase();
+  if (state.demo && state.demoType && !state.viewed) {
+    var typed = E.decodeCode(state.demoType);
+    if (typed) {
+      state.viewed = typed; state.mine = typed; state.view = 'result';
+      store(LS.mine, E.encodeCode(typed));
     }
+  }
+  /* 데모용 유형 파라미터는 주소창에서 지운다. 주소의 검색어가 통계로 넘어가지 않도록. */
+  if (state.demoType) {
+    try {
+      qp.delete('type');
+      var qs = qp.toString();
+      history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + (location.hash || ''));
+    } catch (e) {}
   }
   render();
   window.__mbti = {
